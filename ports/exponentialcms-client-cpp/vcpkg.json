@@ -1,0 +1,20 @@
+{
+  "name": "exponentialcms-client-cpp",
+  "version": "0.0.1",
+  "description": "Standard C++ client of the Exponential CMS content REST API (C++17, libcurl, nlohmann/json), generated from the kernel's headless contract (OpenAPI 3.1).",
+  "homepage": "https://github.com/se7enxweb/exponentialcms-client-cpp",
+  "license": "MIT OR LGPL-2.1-or-later OR GPL-2.0-or-later",
+  "supports": "!uwp",
+  "dependencies": [
+    "curl",
+    "nlohmann-json",
+    {
+      "name": "vcpkg-cmake",
+      "host": true
+    },
+    {
+      "name": "vcpkg-cmake-config",
+      "host": true
+    }
+  ]
+}

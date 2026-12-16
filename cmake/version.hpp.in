@@ -1,0 +1,19 @@
+// version.hpp - the version of the client and how it was built (written by CMake from cmake/version.hpp.in).
+//
+// SPDX-FileCopyrightText: 2026 7x (se7enx.com), Exponential Foundation and 7x
+// SPDX-License-Identifier: MIT OR LGPL-2.1-or-later OR GPL-2.0-or-later
+#pragma once
+
+#define EXPONENTIALCMS_CPP_VERSION "@PROJECT_VERSION@"
+#define EXPONENTIALCMS_CPP_VERSION_MAJOR @PROJECT_VERSION_MAJOR@
+#define EXPONENTIALCMS_CPP_VERSION_MINOR @PROJECT_VERSION_MINOR@
+#define EXPONENTIALCMS_CPP_VERSION_PATCH @PROJECT_VERSION_PATCH@
+
+// 1 when the library has the libcurl transport (make_curl_transport(), the default of a Client), 0 when it was built
+// with -DEXPONENTIALCMS_CPP_WITH_CURL=OFF and every Client needs a Transport of its own.
+#define EXPONENTIALCMS_CPP_HAS_CURL @EXPONENTIALCMS_CPP_HAS_CURL@
+
+namespace exponential
+{
+    inline constexpr char client_version[] = "@PROJECT_VERSION@";
+}

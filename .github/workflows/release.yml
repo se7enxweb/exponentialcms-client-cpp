@@ -1,0 +1,46 @@
+name: Release
+
+# A tag v<version> on main whose version is the one in VERSION becomes a GitHub release with the source archive
+# (git archive of the tag) and SHA256SUMS, after CI passes. A published version is never changed or replaced; the
+# next fix is the next version (the last position counts on: 0.0.9, 0.0.10).
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  ci:
+    uses: ./.github/workflows/ci.yml
+
+  release:
+    needs: ci
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: The tag is on main and is the version of VERSION
+        run: |
+          version=$(cat VERSION)
+          if [ "$GITHUB_REF_NAME" != "v$version" ]; then echo "::error::the tag $GITHUB_REF_NAME is not v$version"; exit 1; fi
+          git fetch --quiet origin main
+          git merge-base --is-ancestor "$GITHUB_SHA" origin/main || { echo "::error::the tag is not on main"; exit 1; }
+      - name: The source archive and its checksums
+        run: |
+          v=$(cat VERSION)
+          mkdir -p dist
+          git archive --format=tar --prefix="exponentialcms-client-cpp-$v/" HEAD | gzip -n -9 > "dist/exponentialcms-client-cpp-$v.tar.gz"
+          (cd dist && sha256sum *.tar.gz > SHA256SUMS && cat SHA256SUMS)
+      - name: GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 && { echo "the release exists"; exit 0; }
+          notes=$(awk "/^## $(cat VERSION)\$/{f=1;next} /^## /{f=0} f" CHANGELOG.md)
+          gw="https://exponential.gateway.scarf.sh/${GITHUB_REPOSITORY#*/}/$GITHUB_REF_NAME"
+          dl=$(for f in dist/*.tar.gz dist/SHA256SUMS; do n=$(basename "$f"); echo "- [$n]($gw/$n)"; done)
+          notes=$(printf '%s\n\n### Downloads\n\n%s\n' "$notes" "$dl")
+          gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME" --notes "$notes" dist/*.tar.gz dist/SHA256SUMS

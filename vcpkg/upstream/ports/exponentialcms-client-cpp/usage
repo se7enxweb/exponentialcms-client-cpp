@@ -1,0 +1,6 @@
+exponentialcms-client-cpp provides CMake targets:
+
+  find_package(ExponentialCMSCpp CONFIG REQUIRED)
+  target_link_libraries(main PRIVATE ExponentialCMSCpp::ExponentialCMSCpp)
+
+and the header <exponential/client.hpp> (C++17 or later).

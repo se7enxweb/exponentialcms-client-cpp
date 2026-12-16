@@ -1,0 +1,13 @@
+prefix=@EXP_PC_PREFIX@
+libdir=@EXP_PC_LIBDIR@
+includedir=@EXP_PC_INCLUDEDIR@
+
+Name: exponentialcms-cpp
+Description: Standard C++ client of the Exponential CMS content REST API
+URL: https://github.com/se7enxweb/exponentialcms-client-cpp
+Version: @PROJECT_VERSION@
+Requires: nlohmann_json >= 3.2.0
+Requires.private: @EXP_PC_REQUIRES_PRIVATE@
+Libs: -L${libdir} -lexponentialcms-cpp
+Libs.private: -pthread
+Cflags: -I${includedir}

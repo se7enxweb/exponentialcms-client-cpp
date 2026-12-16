@@ -1,0 +1,17 @@
+# ExponentialCMSCpp: find_package(ExponentialCMSCpp CONFIG REQUIRED) gives the target
+# ExponentialCMSCpp::ExponentialCMSCpp (C++17, nlohmann/json, and libcurl when it was built with it).
+#
+# SPDX-FileCopyrightText: 2026 7x (se7enx.com), Exponential Foundation and 7x
+# SPDX-License-Identifier: MIT OR LGPL-2.1-or-later OR GPL-2.0-or-later
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(nlohmann_json 3.2)
+find_dependency(Threads)
+set(ExponentialCMSCpp_HAS_CURL @EXPONENTIALCMS_CPP_HAS_CURL@)
+if(ExponentialCMSCpp_HAS_CURL)
+    find_dependency(CURL 7.62)
+endif()
+
+include("${CMAKE_CURRENT_LIST_DIR}/ExponentialCMSCppTargets.cmake")
+check_required_components(ExponentialCMSCpp)

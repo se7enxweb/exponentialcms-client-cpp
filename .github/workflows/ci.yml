@@ -1,0 +1,173 @@
+name: CI
+
+# On GitHub-hosted runners only: nothing builds or runs on a server of ours. The contract is valid OpenAPI 3.1 and the
+# committed C++ layer is what it generates; the library, expcat and the tests build with warnings as errors and the
+# tests pass (the decoders on fixtures, every operation against a transport of the test's own, the libcurl transport
+# against a mock HTTP server) on Linux with gcc and clang in C++17, 20 and 23, static and shared, with and without
+# libcurl; on macOS with Apple clang; on Windows with MSVC. An installed copy works through the CMake package and
+# pkg-config, through the vcpkg overlay port in ports/ (Linux, Windows) and through the Conan recipe. Nothing talks
+# to a live site. The release workflow calls this one.
+
+on:
+  push:
+    branches: ['**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  contract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install openapi-spec-validator==0.7.2
+      - run: python3 scripts/validate.py
+      - run: scripts/generate.sh
+      - name: The generated C++ layer is current
+        run: |
+          if [ -n "$(git status --porcelain)" ]; then git status --short | head -40; git diff | head -80; echo "::error::run scripts/generate.sh and commit the result"; exit 1; fi
+      - name: VERSION, the CMake project, the ports and the recipes agree
+        run: |
+          v=$(cat VERSION)
+          grep -q "\"version\": \"$v\"" ports/exponentialcms-client-cpp/vcpkg.json
+          grep -q "\"version\": \"$v\"" vcpkg/upstream/ports/exponentialcms-client-cpp/vcpkg.json
+          grep -q "\"$v\":" conan/recipes/exponentialcms-client-cpp/config.yml
+          grep -q "\"$v\":" conan/recipes/exponentialcms-client-cpp/all/conandata.yml
+          grep -q "^## $v\$" CHANGELOG.md
+          echo "PASS version $v"
+
+  linux:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { cc: gcc, cxx: g++, std: 17, shared: OFF, curl: ON }
+          - { cc: gcc, cxx: g++, std: 20, shared: ON, curl: ON }
+          - { cc: gcc, cxx: g++, std: 23, shared: OFF, curl: ON }
+          - { cc: clang, cxx: clang++, std: 17, shared: ON, curl: ON }
+          - { cc: clang, cxx: clang++, std: 20, shared: OFF, curl: ON }
+          - { cc: clang, cxx: clang++, std: 23, shared: OFF, curl: ON }
+          - { cc: gcc, cxx: g++, std: 17, shared: OFF, curl: OFF }
+    name: linux ${{ matrix.cxx }} c++${{ matrix.std }} shared=${{ matrix.shared }} curl=${{ matrix.curl }}
+    env:
+      CC: ${{ matrix.cc }}
+      CXX: ${{ matrix.cxx }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update -q && sudo apt-get install -y -q libcurl4-openssl-dev nlohmann-json3-dev doctest-dev pkgconf cmake ninja-build clang
+      - name: Build and test
+        run: |
+          cmake -B build -G Ninja -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=${{ matrix.std }} \
+            -DBUILD_SHARED_LIBS=${{ matrix.shared }} -DEXPONENTIALCMS_CPP_WITH_CURL=${{ matrix.curl }} \
+            -DEXPONENTIALCMS_CPP_WERROR=ON
+          cmake --build build
+          ctest --test-dir build --output-on-failure
+          build/expcat || test $? -eq 2
+          cmake --install build --prefix $PWD/stage
+          find stage -type f | sort
+      - name: An installed copy through the CMake package
+        run: |
+          cmake -S tests/consumer -B build/consumer -G Ninja -DCMAKE_PREFIX_PATH=$PWD/stage -DCMAKE_CXX_STANDARD=${{ matrix.std }}
+          cmake --build build/consumer
+          LD_LIBRARY_PATH=$PWD/stage/lib build/consumer/consumer
+      - name: An installed copy through pkg-config
+        run: |
+          export PKG_CONFIG_PATH=$PWD/stage/lib/pkgconfig
+          pkg-config --modversion exponentialcms-cpp
+          pkg-config --cflags --libs --static exponentialcms-cpp
+          $CXX -std=c++${{ matrix.std }} tests/consumer/main.cpp -o consumer-pc $(pkg-config --cflags --libs --static exponentialcms-cpp)
+          LD_LIBRARY_PATH=$PWD/stage/lib ./consumer-pc
+
+  macos:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        std: [17, 23]
+    name: macos clang c++${{ matrix.std }}
+    steps:
+      - uses: actions/checkout@v4
+      - run: brew install nlohmann-json doctest pkgconf
+      - name: Build and test (the system's libcurl)
+        run: |
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DCMAKE_CXX_STANDARD=${{ matrix.std }} -DEXPONENTIALCMS_CPP_WERROR=ON
+          cmake --build build -j4
+          ctest --test-dir build --output-on-failure
+          cmake --install build --prefix $PWD/stage
+      - name: An installed copy through the CMake package and pkg-config
+        run: |
+          cmake -S tests/consumer -B build/consumer -DCMAKE_PREFIX_PATH=$PWD/stage
+          cmake --build build/consumer
+          build/consumer/consumer
+          export PKG_CONFIG_PATH=$PWD/stage/lib/pkgconfig:$(brew --prefix)/share/pkgconfig:$(brew --prefix)/lib/pkgconfig
+          clang++ -std=c++${{ matrix.std }} tests/consumer/main.cpp -o consumer-pc $(pkg-config --cflags --libs exponentialcms-cpp) -lcurl
+          ./consumer-pc
+
+  windows:
+    runs-on: windows-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        std: [17, 20]
+    name: windows msvc c++${{ matrix.std }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Dependencies (vcpkg)
+        shell: pwsh
+        run: vcpkg install curl nlohmann-json doctest --triplet x64-windows
+      - name: Build and test
+        shell: pwsh
+        run: |
+          cmake -B build -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_MANIFEST_MODE=OFF -DCMAKE_CXX_STANDARD=${{ matrix.std }} `
+            -DEXPONENTIALCMS_CPP_WERROR=ON
+          cmake --build build --config Release
+          ctest --test-dir build -C Release --output-on-failure
+          cmake --install build --config Release --prefix "$PWD/stage"
+      - name: An installed copy through the CMake package
+        shell: pwsh
+        run: |
+          cmake -S tests/consumer -B build/consumer -A x64 -DCMAKE_TOOLCHAIN_FILE="$env:VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake" `
+            -DVCPKG_TARGET_TRIPLET=x64-windows -DVCPKG_MANIFEST_MODE=OFF -DCMAKE_PREFIX_PATH="$PWD/stage"
+          cmake --build build/consumer --config Release
+          build/consumer/Release/consumer.exe
+
+  vcpkg:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, triplet: x64-linux }
+          - { os: windows-latest, triplet: x64-windows }
+    runs-on: ${{ matrix.os }}
+    name: vcpkg overlay port ${{ matrix.triplet }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: A program takes the client from vcpkg (the overlay port)
+        shell: bash
+        run: |
+          root="${VCPKG_INSTALLATION_ROOT//\\//}"
+          cmake -S tests/consumer -B build/consumer -DCMAKE_TOOLCHAIN_FILE="$root/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_OVERLAY_PORTS="$PWD/ports" -DVCPKG_TARGET_TRIPLET=${{ matrix.triplet }} -DCMAKE_BUILD_TYPE=Release
+          cmake --build build/consumer --config Release
+          if [ -f build/consumer/Release/consumer.exe ]; then build/consumer/Release/consumer.exe; else build/consumer/consumer; fi
+
+  conan:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install "conan>=2.4,<3"
+      - name: conan create (the recipe of this checkout and its test package)
+        run: |
+          conan profile detect
+          conan create . --test-folder conan/test_package --build=missing -s compiler.cppstd=17
