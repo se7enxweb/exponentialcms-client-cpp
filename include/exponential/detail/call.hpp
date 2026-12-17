@@ -80,6 +80,69 @@ namespace exponential::detail
             }
         }
 
+        void query(std::string_view name, bool value) { query(name, std::string_view{ value ? "true" : "false" }); }
+        void query(std::string_view name, double value) { query(name, std::string_view{ number_text(value) }); }
+
+        void query(std::string_view name, const std::optional<bool>& value)
+        {
+            if (value)
+            {
+                query(name, *value);
+            }
+        }
+
+        void query(std::string_view name, const std::optional<double>& value)
+        {
+            if (value)
+            {
+                query(name, *value);
+            }
+        }
+
+        // A list: its values comma separated (style form, explode false), each escaped; nothing when it is empty.
+        void query(std::string_view name, const std::vector<std::string>& values)
+        {
+            if (values.empty())
+            {
+                return;
+            }
+            std::string joined;
+            for (std::size_t i = 0; i < values.size(); i++)
+            {
+                joined += (i ? "," : "") + escape(values[i]);
+            }
+            raw_query(name, joined);
+        }
+
+        void query(std::string_view name, const std::vector<std::int64_t>& values)
+        {
+            if (values.empty())
+            {
+                return;
+            }
+            std::string joined;
+            for (std::size_t i = 0; i < values.size(); i++)
+            {
+                joined += (i ? "," : "") + std::to_string(values[i]);
+            }
+            raw_query(name, joined);
+        }
+
+        template <typename T>
+        void query(std::string_view name, const std::optional<std::vector<T>>& values)
+        {
+            if (values)
+            {
+                query(name, *values);
+            }
+        }
+
+        // The method of the request (GET unless an operation says otherwise) and its body, JSON text.
+        void method(std::string value) { m_method = std::move(value); }
+        void body(std::string json) { m_body = std::move(json); }
+        const std::string& method() const noexcept { return m_method; }
+        const std::optional<std::string>& body() const noexcept { return m_body; }
+
         void header(std::string name, std::string value) { m_headers.emplace_back(std::move(name), std::move(value)); }
 
         void header(std::string name, const std::optional<std::string>& value)
@@ -94,7 +157,34 @@ namespace exponential::detail
         const std::vector<std::pair<std::string, std::string>>& headers() const noexcept { return m_headers; }
 
     private:
+        static std::string number_text(double value)
+        {
+            std::string text = std::to_string(value);
+            while (text.find('.') != std::string::npos && (text.back() == '0' || text.back() == '.'))
+            {
+                bool dot = text.back() == '.';
+                text.pop_back();
+                if (dot)
+                {
+                    break;
+                }
+            }
+            return text;
+        }
+
+        // name=text, where text is already escaped
+        void raw_query(std::string_view name, const std::string& text)
+        {
+            m_path += m_has_query ? '&' : '?';
+            m_has_query = true;
+            m_path += name;
+            m_path += '=';
+            m_path += text;
+        }
+
         std::string m_path;
+        std::string m_method = "GET";
+        std::optional<std::string> m_body;
         bool m_has_query = false;
         std::vector<std::pair<std::string, std::string>> m_headers;
     };

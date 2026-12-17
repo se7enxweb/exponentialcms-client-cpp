@@ -220,6 +220,31 @@ namespace exponential
         return perform(call);
     }
 
+    Result<Content> Client::resolve(std::string_view alias, ResolvePathParams params) const
+    {
+        // urlAlias for a current kernel, path for one before the 6.0.15 contract: urlAlias wins when both are sent
+        params.url_alias = std::string{ alias };
+        params.path = std::string{ alias };
+        return resolve_path(params);
+    }
+
+    Result<nlohmann::json> Client::request(std::string_view method, std::string_view path_and_query,
+                                           std::optional<nlohmann::json> body) const
+    {
+        std::string path{ path_and_query };
+        if (path.empty() || path[0] != '/')
+        {
+            path.insert(path.begin(), '/');
+        }
+        detail::Call call{ std::move(path) };
+        call.method(std::string{ method });
+        if (body)
+        {
+            call.body(body->dump());
+        }
+        return perform(call);
+    }
+
     Result<nlohmann::json> Client::perform(const detail::Call& call) const
     {
         HttpRequest request;
@@ -227,6 +252,8 @@ namespace exponential
         {
             std::lock_guard<std::mutex> guard(m->lock);
             transport = m->transport;
+            request.method = call.method();
+            request.body = call.body();
             request.url = m->base + call.path();
             request.timeout = m->timeout;
             request.verify_certificates = m->verify;
@@ -240,6 +267,14 @@ namespace exponential
             {
                 request.headers.emplace_back("X-Siteaccess", *m->siteaccess);
             }
+        }
+        if (request.body)
+        {
+            request.headers.emplace_back("Content-Type", "application/json");
+        }
+        else if (request.method != "GET")
+        {
+            request.headers.emplace_back("Content-Type", "");   // no body: no Content-Type
         }
         for (const auto& header : call.headers())
         {

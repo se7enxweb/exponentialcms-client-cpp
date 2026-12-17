@@ -200,7 +200,7 @@ int main(int argc, char** argv)
     }
     if (command == "resolve" && argument)
     {
-        auto c = client.resolve_path(argument);
+        auto c = client.resolve(argument);
         if (!c)
         {
             return fail(c);

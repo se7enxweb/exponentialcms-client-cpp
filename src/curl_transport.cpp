@@ -14,6 +14,8 @@ namespace exponential
 {
     namespace
     {
+        const std::string empty_body;
+
         void global_init()
         {
             static std::once_flag once;
@@ -88,7 +90,8 @@ namespace exponential
                 std::unique_ptr<curl_slist, void (*)(curl_slist*)> list(nullptr, curl_slist_free_all);
                 for (const auto& [name, value] : request.headers)
                 {
-                    std::string line = name + ": " + value;
+                    // an empty value takes the header away (curl would otherwise add its own Content-Type)
+                    std::string line = value.empty() ? name + ":" : name + ": " + value;
                     curl_slist* grown = curl_slist_append(list.get(), line.c_str());
                     if (!grown)
                     {
@@ -103,6 +106,13 @@ namespace exponential
                 CURL* h = handle.get();
                 curl_easy_setopt(h, CURLOPT_URL, request.url.c_str());
                 curl_easy_setopt(h, CURLOPT_CUSTOMREQUEST, request.method == "GET" ? nullptr : request.method.c_str());
+                if (request.method != "GET")
+                {
+                    // the body as it is (none: Content-Length 0); the method stays the one set above
+                    const std::string& text = request.body ? *request.body : empty_body;
+                    curl_easy_setopt(h, CURLOPT_POSTFIELDS, text.c_str());
+                    curl_easy_setopt(h, CURLOPT_POSTFIELDSIZE_LARGE, static_cast<curl_off_t>(text.size()));
+                }
                 curl_easy_setopt(h, CURLOPT_HTTPHEADER, list.get());
                 curl_easy_setopt(h, CURLOPT_NOSIGNAL, 1L);
                 curl_easy_setopt(h, CURLOPT_FOLLOWLOCATION, 1L);

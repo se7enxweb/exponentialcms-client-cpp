@@ -193,11 +193,64 @@ TEST_CASE("path and query parameters, escaped")
     (void) client.get_content_by_remote_id("a b/c");
     CHECK(fake->last().url == "https://www.example.com/api/content/v1/content/remote/a%20b%2Fc");
 
-    (void) client.resolve_path("/About Us", ResolvePathParams{}.set_lang("ger-DE"));
-    CHECK(fake->last().url == "https://www.example.com/api/content/v1/resolve?path=%2FAbout%20Us&lang=ger-DE");
+    // the alias as urlAlias and as the deprecated path: kernels before the 6.0.15 contract know only path
+    (void) client.resolve("/About Us", ResolvePathParams{}.set_lang("ger-DE"));
+    CHECK(fake->last().url
+          == "https://www.example.com/api/content/v1/resolve?urlAlias=%2FAbout%20Us&path=%2FAbout%20Us&lang=ger-DE");
+
+    // a list, comma separated, each value escaped
+    (void) client.access_check({ "content/read", "content/edit" });
+    CHECK(fake->last().url == "https://www.example.com/api/content/v1/access/check?functions=content%2Fread,content%2Fedit");
+    (void) client.access_capabilities({ 2, 43 });
+    CHECK(fake->last().url == "https://www.example.com/api/content/v1/access/capabilities?nodeIds=2,43");
 
     (void) client.get_class("article");
     CHECK(fake->last().url == "https://www.example.com/api/content/v1/classes/article");
+}
+
+TEST_CASE("POST, PUT, PATCH and DELETE: the method and the JSON body")
+{
+    auto fake = std::make_shared<FakeTransport>();
+    fake->response = answer(200, R"({"objectId":87,"version":4,"status":"draft","mine":true,"languages":["eng-GB"]})");
+    Client client{ "https://www.example.com", fake };
+
+    auto draft = client.editorial_drafts_create(87, EditorialDraftsCreateBody{}.set_from_version(3).set_language("eng-GB"));
+    REQUIRE(draft);
+    CHECK(draft->version == 4);
+    CHECK(draft->status == std::string("draft"));
+    CHECK(fake->last().method == "POST");
+    CHECK(fake->last().url == "https://www.example.com/api/content/v1/editorial/objects/87/drafts");
+    CHECK(find_header(fake->last().headers, "Content-Type") == std::string("application/json"));
+    REQUIRE(fake->last().body);
+    CHECK(nlohmann::json::parse(*fake->last().body) == nlohmann::json{ { "fromVersion", 3 }, { "language", "eng-GB" } });
+
+    // a member that is not set is not written
+    (void) client.editorial_drafts_create(87);
+    REQUIRE(fake->last().body);
+    CHECK(*fake->last().body == "{}");
+
+    // no body at all
+    fake->response = answer(200, R"({"objectId":87,"version":4,"status":"published"})");
+    auto published = client.editorial_drafts_publish(87, 4);
+    REQUIRE(published);
+    CHECK(fake->last().method == "POST");
+    CHECK(!fake->last().body);
+
+    fake->response = answer(200, R"({"contentId":87})");
+    (void) client.editorial_translation_remove(87, "ger-DE");
+    CHECK(fake->last().method == "DELETE");
+    CHECK(fake->last().url == "https://www.example.com/api/content/v1/editorial/objects/87/translations/ger-DE");
+
+    // a problem of a POST: 403, typed
+    fake->response = answer(403, R"({"type":"about:blank","title":"Forbidden","status":403,"code":"forbidden"})");
+    auto refused = client.editorial_lock_acquire(87, EditorialLockAcquireBody{}.set_language("eng-GB"));
+    REQUIRE(!refused);
+    CHECK(refused.error().status == 403);
+    CHECK(refused.error().code == ProblemCode::forbidden);
+
+    (void) client.request("PATCH", "/anything", nlohmann::json{ { "a", 1 } });
+    CHECK(fake->last().method == "PATCH");
+    CHECK(fake->last().body == std::string(R"({"a":1})"));
 }
 
 TEST_CASE("ETag and If-None-Match: 304 is not_modified")

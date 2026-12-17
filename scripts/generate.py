@@ -1,8 +1,8 @@
 #!/usr/bin/env python3
-"""Generates the C++ layer of the Exponential client from schema/exponential-core.openapi.json.
+"""Generates the C++ layer of the Exponential client from the kernel's contract.
 
-    python3 scripts/generate.py [schema] [output root]
-    (default: schema/exponential-core.openapi.json, the repository root)
+    CONTRACT=core|extended python3 scripts/generate.py [schema] [output root]
+    (default: schema/exponential-$CONTRACT.openapi.json with CONTRACT core, the repository root)
 
 It runs on the development host (Python 3, no packages) and its output is committed, so building the client needs no
 Python. It walks the contract the way the generators of the other C and C++ clients (C, Qt, C++/WinRT) do, so the
@@ -11,7 +11,9 @@ types have the same names and fields, and writes three files:
     include/exponential/types.hpp       a struct exponential::<Name> per object schema, with raw (the JSON object it
                                         was read from) and a field per property; enum class ProblemCode
     include/exponential/operations.hpp  a <OperationId>Params struct per operation with optional parameters, and
-                                        detail::Operations, the base of Client: a member function per GET operation
+                                        a <OperationId>Body struct per request body, and detail::Operations, the
+                                        base of Client: a member function per operation (GET, POST, PUT, PATCH,
+                                        DELETE)
     src/api.cpp                         the decoders (detail::read) and the operations
 
 The field types:
@@ -26,9 +28,11 @@ The field types:
     array of object schemas   std::vector<<Name>>
     anything else             nlohmann::json                   (free objects, unions, lists of lists)
 
-The operations: path parameters and required query parameters are arguments; the optional query parameters and the
-header parameters (If-None-Match) are the members of <OperationId>Params, each with a chainable set_<name>(). The
-answer is a Result<<Name>>, or a Result<nlohmann::json> when the contract gives no type.
+The operations: path parameters and required query parameters are arguments, then the request body (a
+<OperationId>Body with a std::optional member per property and a chainable set_<name>(), sent as JSON; only the
+members that are set are written); the optional query parameters and the header parameters (If-None-Match) are the
+members of <OperationId>Params, each with a chainable set_<name>(). A list parameter is a std::vector, sent comma
+separated. The answer is a Result<<Name>>, or a Result<nlohmann::json> when the contract gives no type.
 
 Never edit the output: change this script and run it.
 """
@@ -37,7 +41,9 @@ import os
 import re
 import sys
 
-SCHEMA = sys.argv[1] if len(sys.argv) > 1 else "schema/exponential-core.openapi.json"
+# CONTRACT=core|extended picks the kernel document (scripts/sync-contract.sh); default core
+CONTRACT = os.environ.get("CONTRACT", "core")
+SCHEMA = sys.argv[1] if len(sys.argv) > 1 else f"schema/exponential-{CONTRACT}.openapi.json"
 ROOT = sys.argv[2] if len(sys.argv) > 2 else "."
 
 doc = json.load(open(SCHEMA))
@@ -57,7 +63,7 @@ RESERVED = {"alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bit
             "typeid", "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while",
             "xor", "xor_eq", "raw", "unknown"}
 # the local names of a generated operation, which its arguments must not take
-LOCALS = {"params", "call"}
+LOCALS = {"params", "call", "body"}
 
 SPDX = ("// SPDX-FileCopyrightText: 2026 7x (se7enx.com), Exponential Foundation and 7x\n"
         "// SPDX-License-Identifier: MIT OR LGPL-2.1-or-later OR GPL-2.0-or-later")
@@ -185,29 +191,50 @@ def param(p):
     return p
 
 
+def scalar_type(sch):
+    t = [x for x in types_of(sch) if x != "null"]
+    if t == ["integer"]:
+        return "std::int64_t"
+    if t == ["boolean"]:
+        return "bool"
+    if t == ["number"]:
+        return "double"
+    if t == ["array"]:
+        return f"std::vector<{scalar_type(sch.get('items', {}))}>"
+    if t == ["string"]:
+        return "std::string"
+    return "nlohmann::json"
+
+
 def ctype_of(p):
-    return "std::int64_t" if "integer" in types_of(p.get("schema", {})) else "std::string"
+    return scalar_type(p.get("schema", {}))
 
 
 def arg_type(ctype):
-    return "const std::string&" if ctype == "std::string" else ctype
+    return ctype if ctype in ("std::int64_t", "bool", "double") else f"const {ctype}&"
+
+
+METHODS = ("get", "post", "put", "patch", "delete")
+bodies = []   # (struct name, [(json name, member, c++ type, description)])
 
 
 operations = []
 for path, ops in doc["paths"].items():
+    shared = ops.get("parameters", [])
     for method, o in ops.items():
-        if method != "get":
+        if method not in METHODS:
             continue
         op_name = pascal(o["operationId"])
         fn = snake(o["operationId"])
-        args, code = [], []
+        every = [param(x) for x in shared + o.get("parameters", [])]
+        args, code = [], [f"call.method({literal(method.upper())});"]
         pending = ""
         for piece in re.split(r"(\{[^}]+\})", path):
             if not piece:
                 continue
             if piece.startswith("{"):
                 pname = piece[1:-1]
-                p = next(param(x) for x in o.get("parameters", []) if param(x)["name"] == pname)
+                p = next(x for x in every if x["name"] == pname and x["in"] == "path")
                 if pending:
                     code.append(f"call.add({literal(pending)});")
                     pending = ""
@@ -218,7 +245,7 @@ for path, ops in doc["paths"].items():
         if pending:
             code.append(f"call.add({literal(pending)});")
         optional = []
-        for p in map(param, o.get("parameters", [])):
+        for p in every:
             if p["in"] == "query":
                 if p.get("required"):
                     args.append((ctype_of(p), snake(p["name"], True)))
@@ -229,11 +256,24 @@ for path, ops in doc["paths"].items():
             elif p["in"] == "header":
                 optional.append((ctype_of(p), snake(p["name"]), p))
                 code.append(f"call.header({literal(p['name'])}, params.{snake(p['name'])});")
+        body = None
+        if "requestBody" in o:
+            bschema = o["requestBody"].get("content", {}).get("application/json", {}).get("schema", {})
+            if "$ref" in bschema:
+                bschema = schemas[ref_name(bschema["$ref"])]
+            members = []
+            for prop, ps in bschema.get("properties", {}).items():
+                members.append((prop, snake(prop), scalar_type(ps), comment(ps.get("description"))))
+            body = {"name": op_name + "Body", "members": members, "required": o["requestBody"].get("required", False),
+                    "free": not members}
+            bodies.append(body)
+            code.append("call.body(body.to_json().dump());")
         resp = o["responses"].get("200", {}).get("content", {}).get("application/json", {}).get("schema", {})
         cls = target(ref_name(resp["$ref"])) if "$ref" in resp else None
         rname = ref_name(resp["$ref"]) if cls else None
         operations.append({"fn": fn, "params": op_name + "Params" if optional else None, "optional": optional,
-                           "path": path, "args": args, "code": code, "cls": cls, "rname": rname,
+                           "path": path, "args": args, "code": code, "cls": cls, "rname": rname, "body": body,
+                           "method": method.upper(),
                            "summary": comment(o.get("summary") or o["operationId"]), "id": o["operationId"]})
 
 HEAD = f"(OpenAPI {doc['openapi']}, schema {schema_hash}); do not edit."
@@ -241,7 +281,7 @@ HEAD = f"(OpenAPI {doc['openapi']}, schema {schema_hash}); do not edit."
 # ---------------------------------------------------------------------------------------------------- types.hpp
 T = ["// types.hpp - the value types of the Exponential content REST API (/api/content/v1).",
      "//",
-     "// Generated by scripts/generate.py from schema/exponential-core.openapi.json",
+     f"// Generated by scripts/generate.py from {SCHEMA}",
      f"// {HEAD} Include exponential/client.hpp, which includes this file.",
      "//",
      SPDX,
@@ -299,7 +339,7 @@ T += ["    }",
 # ----------------------------------------------------------------------------------------------- operations.hpp
 O = ["// operations.hpp - the operations of the Exponential content REST API (/api/content/v1).",
      "//",
-     "// Generated by scripts/generate.py from schema/exponential-core.openapi.json",
+     f"// Generated by scripts/generate.py from {SCHEMA}",
      f"// {HEAD} Include exponential/client.hpp, which includes this file.",
      "//",
      SPDX,
@@ -309,6 +349,7 @@ O = ["// operations.hpp - the operations of the Exponential content REST API (/a
      "#include <optional>",
      "#include <string>",
      "#include <utility>",
+     "#include <vector>",
      "",
      "#include <nlohmann/json.hpp>",
      "",
@@ -318,6 +359,37 @@ O = ["// operations.hpp - the operations of the Exponential content REST API (/a
      "",
      "namespace exponential",
      "{"]
+for body in bodies:
+    O.append(f"    // A request body, sent as JSON: only the members that are set are written.")
+    O.append(f"    struct {body['name']}")
+    O.append("    {")
+    if body["free"]:
+        O.append("        nlohmann::json value = nlohmann::json::object();   // the body as it is sent")
+        O.append("")
+        O.append("        nlohmann::json to_json() const { return value; }")
+    for prop, member, ctype, desc in body["members"]:
+        O.append(f"        std::optional<{ctype}> {member};" + (f"   // {desc}" if desc else ""))
+    for prop, member, ctype, desc in body["members"]:
+        O.append("")
+        O.append(f"        {body['name']}& set_{member}({ctype} v)")
+        O.append("        {")
+        O.append(f"            {member} = std::move(v);")
+        O.append("            return *this;")
+        O.append("        }")
+    if not body["free"]:
+        O.append("")
+        O.append("        nlohmann::json to_json() const")
+        O.append("        {")
+        O.append("            nlohmann::json o = nlohmann::json::object();")
+        for prop, member, ctype, desc in body["members"]:
+            O.append(f"            if ({member})")
+            O.append("            {")
+            O.append(f"                o[{literal(prop)}] = *{member};")
+            O.append("            }")
+        O.append("            return o;")
+        O.append("        }")
+    O.append("    };")
+    O.append("")
 for op in operations:
     if not op["params"]:
         continue
@@ -347,10 +419,13 @@ O += ["    namespace detail",
       ""]
 for op in operations:
     sig = [f"{arg_type(t)} {n}" for t, n in op["args"]]
+    if op["body"]:
+        default = "" if op["body"]["required"] else " = {}"
+        sig.append(f"const {op['body']['name']}& body{default}")
     if op["params"]:
         sig.append(f"const {op['params']}& params = {{}}")
     result = op["rname"] if op["cls"] else "nlohmann::json"
-    O.append(f"            // {op['summary']} GET {op['path']} ({op['id']})")
+    O.append(f"            // {op['summary']} {op['method']} {op['path']} ({op['id']})")
     O.append(f"            Result<{result}> {op['fn']}({', '.join(sig)}) const;")
     O.append("")
 O += ["        protected:",
@@ -360,7 +435,7 @@ O += ["        protected:",
       "            Operations& operator=(const Operations&) = default;",
       "            Operations& operator=(Operations&&) = default;",
       "",
-      "            // The GET of a call: the parsed JSON of a 2xx answer, or the error.",
+      "            // The request of a call: the parsed JSON of a 2xx answer, or the error.",
       "            virtual Result<nlohmann::json> perform(const Call& call) const = 0;",
       "        };",
       "    }",
@@ -370,7 +445,7 @@ O += ["        protected:",
 # ------------------------------------------------------------------------------------------------------ api.cpp
 A = ["// api.cpp - the decoders and the operations of the Exponential content REST API (/api/content/v1).",
      "//",
-     "// Generated by scripts/generate.py from schema/exponential-core.openapi.json",
+     f"// Generated by scripts/generate.py from {SCHEMA}",
      f"// {HEAD}",
      "//",
      SPDX,
@@ -415,6 +490,8 @@ for st in structs:
     A.append("")
 for op in operations:
     sig = [f"{arg_type(t)} {n}" for t, n in op["args"]]
+    if op["body"]:
+        sig.append(f"const {op['body']['name']}& body")
     if op["params"]:
         sig.append(f"const {op['params']}& params")
     result = op["rname"] if op["cls"] else "nlohmann::json"
@@ -446,4 +523,5 @@ write("include/exponential/types.hpp", T)
 write("include/exponential/operations.hpp", O)
 write("src/api.cpp", A)
 print(f"wrote types.hpp, operations.hpp, api.cpp: {len(structs)} structs, {len(operations)} operations, "
+      f"{len(bodies)} request bodies, "
       f"{len(problem_codes)} problem codes, schema {schema_hash}")

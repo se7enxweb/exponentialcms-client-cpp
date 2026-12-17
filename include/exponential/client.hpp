@@ -80,6 +80,15 @@ namespace exponential
         Result<nlohmann::json> get(std::string_view path_and_query,
                                    std::optional<std::string> if_none_match = std::nullopt) const;
 
+        // Any request relative to the API root: method ("POST", "PUT", "PATCH", "DELETE", "GET"), path with its
+        // query, and a JSON body (sent as application/json); the parsed JSON of a 2xx answer.
+        Result<nlohmann::json> request(std::string_view method, std::string_view path_and_query,
+                                       std::optional<nlohmann::json> body = std::nullopt) const;
+
+        // Resolves a URL alias ("/About") to its content. The alias is sent as urlAlias and as the deprecated path:
+        // a kernel before the 6.0.15 contract knows only path, a current one takes urlAlias when both are sent.
+        Result<Content> resolve(std::string_view alias, ResolvePathParams params = {}) const;
+
     protected:
         Result<nlohmann::json> perform(const detail::Call& call) const override;
 

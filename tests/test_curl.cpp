@@ -31,7 +31,7 @@ namespace
     {
         mock::Response r;
         r.headers.emplace_back("Content-Type", "application/json");
-        r.headers.emplace_back("X-Exponential-Schema", "da5fb4df49c5");
+        r.headers.emplace_back("X-Exponential-Schema", "32822b8b68a6");
         if (request.target == "/api/content/v1/version")
         {
             auto match = request.headers.find("if-none-match");
@@ -48,6 +48,16 @@ namespace
         if (request.target.rfind("/api/content/v1/locations/2/children", 0) == 0)
         {
             r.body = fixture("children.json");
+            return r;
+        }
+        if (request.target == "/api/content/v1/editorial/objects/87/drafts" && request.method == "POST")
+        {
+            r.body = R"({"objectId":87,"version":4,"status":"draft"})";
+            return r;
+        }
+        if (request.target == "/api/content/v1/editorial/objects/87/versions/4/publish" && request.method == "POST")
+        {
+            r.body = R"({"objectId":87,"version":4,"status":"published"})";
             return r;
         }
         if (request.target == "/api/content/v1/slow")
@@ -75,7 +85,7 @@ TEST_CASE("libcurl: an operation against the mock server")
     CHECK(version->kernel == std::string("6.0.15stable"));
     CHECK(version.meta().status == 200);
     CHECK(version.meta().etag == "\"v7\"");
-    CHECK(client.served_schema() == "da5fb4df49c5");
+    CHECK(client.served_schema() == "32822b8b68a6");
 
     auto requests = server.requests();
     REQUIRE(requests.size() == 1);
@@ -91,6 +101,26 @@ TEST_CASE("libcurl: an operation against the mock server")
     REQUIRE(page);
     CHECK(page->items.size() == 2);
     CHECK(server.requests().back().target == "/api/content/v1/locations/2/children?lang=eng-US&limit=2");
+}
+
+TEST_CASE("libcurl: a POST with a JSON body, and one without")
+{
+    mock::Server server(site);
+    Client client{ server.url() };
+    auto draft = client.editorial_drafts_create(87, EditorialDraftsCreateBody{}.set_from_version(3));
+    REQUIRE_MESSAGE(draft, (draft ? std::string() : draft.error().message));
+    CHECK(draft->version == 4);
+    mock::Request seen = server.requests().back();
+    CHECK(seen.method == "POST");
+    CHECK(seen.headers.at("content-type") == "application/json");
+    CHECK(seen.body == R"({"fromVersion":3})");
+
+    auto published = client.editorial_drafts_publish(87, 4);
+    REQUIRE(published);
+    seen = server.requests().back();
+    CHECK(seen.method == "POST");
+    CHECK(seen.body.empty());
+    CHECK(seen.headers.count("content-type") == 0);
 }
 
 TEST_CASE("libcurl: If-None-Match and 304")
