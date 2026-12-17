@@ -96,7 +96,9 @@ if(EXPONENTIALCMS_CPP_BUILD_TESTS)
     add_executable(exponentialcms_cpp_tests tests/test_main.cpp tests/test_client.cpp tests/test_curl.cpp)
     target_link_libraries(exponentialcms_cpp_tests PRIVATE ExponentialCMSCpp::ExponentialCMSCpp doctest::doctest)
     target_compile_definitions(exponentialcms_cpp_tests PRIVATE EXP_FIXTURES_DIR="${PROJECT_SOURCE_DIR}/tests/fixtures")
-    target_compile_options(exponentialcms_cpp_tests PRIVATE ${EXP_WARNINGS})
+    target_compile_options(exponentialcms_cpp_tests PRIVATE ${EXP_WARNINGS}
+        # doctest 2.4 includes <ciso646>, which libstdc++ 15 flags with a #warning from C++20 on
+        $<$<CXX_COMPILER_ID:Clang,AppleClang>:-Wno-\#warnings> $<$<CXX_COMPILER_ID:GNU>:-Wno-cpp>)
     if(WIN32)
         target_link_libraries(exponentialcms_cpp_tests PRIVATE ws2_32)
     endif()

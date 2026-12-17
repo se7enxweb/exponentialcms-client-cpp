@@ -81,8 +81,12 @@ jobs:
         run: |
           export PKG_CONFIG_PATH=$PWD/stage/lib/pkgconfig
           pkg-config --modversion exponentialcms-cpp
-          pkg-config --cflags --libs --static exponentialcms-cpp
-          $CXX -std=c++${{ matrix.std }} tests/consumer/main.cpp -o consumer-pc $(pkg-config --cflags --libs --static exponentialcms-cpp)
+          pkg-config --cflags --libs exponentialcms-cpp
+          # the static library needs libcurl and the threads library too (Requires.private, Libs.private); Ubuntu's
+          # libcurl itself is linked shared, as its static dependencies are not all packaged
+          extra=""
+          if [ "${{ matrix.shared }}" = OFF ]; then extra="-pthread"; [ "${{ matrix.curl }}" = ON ] && extra="$extra $(pkg-config --libs libcurl)"; fi
+          $CXX -std=c++${{ matrix.std }} tests/consumer/main.cpp -o consumer-pc $(pkg-config --cflags --libs exponentialcms-cpp) $extra
           LD_LIBRARY_PATH=$PWD/stage/lib ./consumer-pc
 
   macos:
