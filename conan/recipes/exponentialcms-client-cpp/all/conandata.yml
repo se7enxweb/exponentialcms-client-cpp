@@ -1,7 +1,7 @@
 sources:
   "0.0.2":
     url: "https://github.com/se7enxweb/exponentialcms-client-cpp/archive/refs/tags/v0.0.2.tar.gz"
-    sha256: "0"
+    sha256: "362b8df05180d05275133396be7173d98274f9cf233d27117aedcdbb2eeea1b3"
   "0.0.1":
     url: "https://github.com/se7enxweb/exponentialcms-client-cpp/archive/refs/tags/v0.0.1.tar.gz"
     sha256: "25d6cf0d917030675c614a699f7f66973ed56150c5b70784c2c55e416b645fef"
