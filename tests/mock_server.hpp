@@ -1,5 +1,6 @@
 // mock_server.hpp - a small HTTP/1.1 server on 127.0.0.1 for the tests of the libcurl transport: it accepts one
-// connection at a time, reads a request without a body, answers what the handler gives and closes the connection.
+// connection at a time, reads a request (and its body, by Content-Length), answers what the handler gives and closes
+// the connection.
 // POSIX sockets and Winsock.
 //
 // SPDX-FileCopyrightText: 2026 7x (se7enx.com), Exponential Foundation and 7x
@@ -50,6 +51,7 @@ namespace mock
         std::string method;
         std::string target;                          // the path with the query
         std::map<std::string, std::string> headers;   // names in lower case
+        std::string body;
     };
 
     struct Response
@@ -189,6 +191,19 @@ namespace mock
                 }
                 at = end + 2;
             }
+            std::size_t head = data.find("\r\n\r\n") + 4;
+            auto length = request.headers.find("content-length");
+            std::size_t want = length == request.headers.end() ? 0 : std::stoul(length->second);
+            while (data.size() - head < want)
+            {
+                auto got = ::recv(client, buffer, static_cast<int>(sizeof buffer), 0);
+                if (got <= 0)
+                {
+                    break;
+                }
+                data.append(buffer, static_cast<std::size_t>(got));
+            }
+            request.body = data.substr(head, want);
             {
                 std::lock_guard<std::mutex> guard(m_lock);
                 m_requests.push_back(request);

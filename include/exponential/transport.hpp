@@ -32,6 +32,7 @@ namespace exponential
         std::string method = "GET";
         std::string url;                         // the full address, with the query
         Headers headers;                         // Accept, User-Agent, Authorization, X-Siteaccess, If-None-Match ...
+        std::optional<std::string> body;         // the JSON body of a POST, PUT, PATCH or DELETE (Content-Type in headers)
         std::chrono::milliseconds timeout{ 30000 };   // for the whole request
         bool verify_certificates = true;
     };

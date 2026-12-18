@@ -39,10 +39,18 @@ int main()
 }
 ```
 
-- The operations: `get_version`, `get_content`, `get_content_by_remote_id`, `get_location`, `list_children`,
-  `search`, `resolve_path`, `list_classes`, `get_class`, `get_open_api_document`, and `get(path)` for any other
-  path. Path parameters and required query parameters are arguments; the optional ones are a `<Operation>Params`
-  struct with a chainable `set_<name>()` per member (or set the `std::optional` members directly).
+- The operations: every operation of the contract, GET, POST and DELETE alike: `get_version`, `get_content`,
+  `get_content_by_remote_id`, `get_location`, `list_children`, `search`, `resolve_path`, `list_classes`,
+  `get_class`, `get_open_api_document`, those of the editorial, media and access feature sets
+  (`editorial_drafts_create`, `editorial_drafts_publish`, `editorial_lock_acquire`, `media_upload_sign`,
+  `access_check` and the rest; `operations.hpp` lists them), `get(path)` and `request(method, path, body)` for any
+  other path. Path parameters and required query parameters are arguments; then the request body, a
+  `<Operation>Body` struct with a chainable `set_<name>()` per member, sent as JSON with only the members that are
+  set; the optional parameters and `If-None-Match` are a `<Operation>Params` struct with a chainable `set_<name>()`
+  per member (or set the `std::optional` members directly). A list parameter is a `std::vector`, sent comma
+  separated.
+- `client.resolve("/About")` sends the alias as `urlAlias` and as the deprecated `path`: a kernel before the 6.0.15
+  contract knows only `path`, a current one takes `urlAlias` when both are sent.
 - Every operation is synchronous and returns an `exponential::Result<T>`: the value or an `exponential::Error`. It
   has the interface of C++23's `std::expected<T, Error>` (`has_value()`, `value()`, `error()`, `value_or()`, `*`,
   `->`, `explicit operator bool`) and works from C++17 on. `value()` on an error throws
@@ -160,7 +168,7 @@ vcpkg install exponentialcms-client-cpp --overlay-ports=<clone>/ports
 conan create <clone> --test-folder conan/test_package --build=missing
 ```
 
-then `requires = "exponentialcms-client-cpp/0.0.1"` and the same `find_package()`.
+then `requires = "exponentialcms-client-cpp/0.0.2"` and the same `find_package()`.
 
 **CMake** without a package manager: `add_subdirectory(<clone>)` or `FetchContent` with the release archive, then
 the same target. Requirements: CMake 3.16, a C++17 compiler (GCC 8, Clang 7, Apple Clang 11, MSVC 2019 or later),
@@ -169,10 +177,10 @@ nlohmann/json 3.2 or later, libcurl 7.62 or later.
 The [releases](https://github.com/se7enxweb/exponentialcms-client-cpp/releases) carry the source archive
 `exponentialcms-client-cpp-<version>.tar.gz` and its `SHA256SUMS`.
 
-Version 0.0.1:
+Version 0.0.2:
 
-- [exponentialcms-client-cpp-0.0.1.tar.gz](https://exponential.gateway.scarf.sh/exponentialcms-client-cpp/v0.0.1/exponentialcms-client-cpp-0.0.1.tar.gz)
-- [SHA256SUMS](https://exponential.gateway.scarf.sh/exponentialcms-client-cpp/v0.0.1/SHA256SUMS)
+- [exponentialcms-client-cpp-0.0.2.tar.gz](https://exponential.gateway.scarf.sh/exponentialcms-client-cpp/v0.0.2/exponentialcms-client-cpp-0.0.2.tar.gz)
+- [SHA256SUMS](https://exponential.gateway.scarf.sh/exponentialcms-client-cpp/v0.0.2/SHA256SUMS)
 
 The links of every version are in its release notes. A download link has the form
 `https://exponential.gateway.scarf.sh/exponentialcms-client-cpp/v<version>/<file>`: it redirects to the file of
@@ -351,7 +359,7 @@ The same contract, generated for other platforms. The contract itself is describ
 
 ## Versions
 
-The first version is 0.0.1 (`VERSION`). A version is a tag `v<version>` on `main`; a published version is never
+The first version was 0.0.1; the current one is in `VERSION`. A version is a tag `v<version>` on `main`; a published version is never
 changed or replaced.
 
 ## Licensing
