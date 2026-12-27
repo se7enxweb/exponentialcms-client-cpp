@@ -90,6 +90,18 @@ TEST_CASE("the generated decoders read a page of the contract")
     CHECK(second.name == std::string("Gr\xC3\xBC\xC3\x9F" "e aus K\xC3\xB6ln \xF0\x9F\x98\x80"));
     CHECK(second.fields["body"]["text"] == "Hello \"Amiga\"\nSecond line");
     CHECK(second.fields["rating"]["average"] == 4.5);
+    // a rich text field with a custom tag inside a custom tag
+    RichText body;
+    detail::read(second.fields["body"], body);
+    REQUIRE(body.custom_tags.size() == 1);
+    CHECK(body.custom_tags[0].name == std::string("factbox"));
+    CHECK(body.custom_tags[0].library == true);
+    REQUIRE(body.custom_tags[0].attributes.size() == 1);
+    CHECK(body.custom_tags[0].attributes[0].value == std::string("Facts"));
+    REQUIRE(body.custom_tags[0].children.size() == 1);
+    CHECK(body.custom_tags[0].children[0].name == std::string("note"));
+    CHECK(!body.custom_tags[0].children[0].tag);
+    CHECK(body.custom_tags[0].children[0].text == std::string("Nested"));
     CHECK(first.raw.is_object());
 }
 
@@ -229,10 +241,18 @@ TEST_CASE("POST, PUT, PATCH and DELETE: the method and the JSON body")
     REQUIRE(fake->last().body);
     CHECK(*fake->last().body == "{}");
 
-    // no body at all
+    // an optional body the caller leaves out is the empty object
     fake->response = answer(200, R"({"objectId":87,"version":4,"status":"published"})");
     auto published = client.editorial_drafts_publish(87, 4);
     REQUIRE(published);
+    CHECK(fake->last().method == "POST");
+    REQUIRE(fake->last().body);
+    CHECK(*fake->last().body == "{}");
+
+    // an operation without a request body sends none
+    fake->response = answer(200, R"({"objectId":87,"version":4,"status":"archived"})");
+    auto discarded = client.editorial_drafts_discard(87, 4);
+    REQUIRE(discarded);
     CHECK(fake->last().method == "POST");
     CHECK(!fake->last().body);
 
