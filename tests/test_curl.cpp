@@ -60,6 +60,11 @@ namespace
             r.body = R"({"objectId":87,"version":4,"status":"published"})";
             return r;
         }
+        if (request.target == "/api/content/v1/editorial/objects/87/versions/4/discard" && request.method == "POST")
+        {
+            r.body = R"({"objectId":87,"version":4,"status":"archived"})";
+            return r;
+        }
         if (request.target == "/api/content/v1/slow")
         {
             r.delay_ms = 1500;
@@ -115,8 +120,16 @@ TEST_CASE("libcurl: a POST with a JSON body, and one without")
     CHECK(seen.headers.at("content-type") == "application/json");
     CHECK(seen.body == R"({"fromVersion":3})");
 
+    // an optional body the caller leaves out is the empty object
     auto published = client.editorial_drafts_publish(87, 4);
     REQUIRE(published);
+    seen = server.requests().back();
+    CHECK(seen.method == "POST");
+    CHECK(seen.headers.at("content-type") == "application/json");
+    CHECK(seen.body == "{}");
+
+    auto discarded = client.editorial_drafts_discard(87, 4);
+    REQUIRE(discarded);
     seen = server.requests().back();
     CHECK(seen.method == "POST");
     CHECK(seen.body.empty());
